@@ -54,7 +54,7 @@ Vision input (optional): download `mmproj-Inkling-2-Mini-Q8_0.gguf` from the sam
 | `--jinja` | Uses the model's embedded chat template so tool calls serialize correctly — required for agentic clients. |
 | `-ngl 999` | Offload all layers to the GPU. |
 | `-fa on` | Flash attention. |
-| `--served-model-name inkling-2-mini` | Clean model id for clients and the AI Gateway provider allow-list (instead of the GGUF path). |
+| `--alias inkling-2-mini` | Clean model id for clients and the AI Gateway provider allow-list (instead of the GGUF path). Note: this is llama-server's flag — `--served-model-name` is vLLM's and is rejected with `invalid argument`. |
 | `GGML_VK_ALLOW_GRAPHICS_QUEUE=1` | RADV throughput fix; significant on RDNA4. |
 
 ## Backend choice: Vulkan over ROCm

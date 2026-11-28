@@ -24,7 +24,7 @@ services:
       -fa on
       --ctx-size 131072
       --parallel 2
-      --served-model-name inkling-2-mini
+      --alias inkling-2-mini
       --jinja
       --host 0.0.0.0
       --port 8080
