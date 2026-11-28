@@ -44,6 +44,14 @@ services:
       traefik.http.routers.pangolin-api.tls.certresolver: letsencrypt
       traefik.http.routers.pangolin-api.service: pangolin-api
       traefik.http.routers.pangolin-api.priority: "10"
+      # Integration API (HTTPS) — Bearer-auth; deliberately NOT behind Badger.
+      # Requires app.integration_api_enabled in config.template.yml.
+      traefik.http.services.pangolin-int-api.loadbalancer.server.port: "3003"
+      traefik.http.routers.pangolin-int-api.rule: "Host(`pangapi.${DOMAIN:?set DOMAIN in .env}`)"
+      traefik.http.routers.pangolin-int-api.entrypoints: websecure
+      traefik.http.routers.pangolin-int-api.tls: "true"
+      traefik.http.routers.pangolin-int-api.tls.certresolver: letsencrypt
+      traefik.http.routers.pangolin-int-api.service: pangolin-int-api
     volumes:
       - ./config:/app/config
       - pangolin_maxmind_db:/maxmind_db

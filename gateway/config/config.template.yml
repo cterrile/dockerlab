@@ -4,6 +4,9 @@ gerbil:
 
 app:
     dashboard_url: "https://gateway.${DOMAIN}"
+    # Integration API (port 3003) — Bearer-auth API for automation/agents.
+    # Routed at https://pangapi.${DOMAIN}/v1 via Traefik labels on the pangolin service.
+    integration_api_enabled: true
     log_level: "info"
     telemetry:
         anonymous_usage: true
