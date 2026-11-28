@@ -1,5 +1,7 @@
 host: turing
 deploy_path: /home/deploy/dockerlab/stacks/llama
-env_file: false
+env_file: true
+secrets:
+  - DOMAIN
 docker_volumes: {}
 depends_on_stacks: []

@@ -24,9 +24,17 @@ services:
       -fa on
       --ctx-size 131072
       --parallel 2
+      --served-model-name inkling-2-mini
       --jinja
       --host 0.0.0.0
       --port 8080
+    labels:
+      # Pangolin blueprint (public AI Gateway resource) — see https://docs.pangolin.net/manage/blueprints
+      # Requires the org-level Custom provider "turing-llama" to exist (site target 192.168.5.212:8080).
+      - pangolin.public-resources.llama.name=llama
+      - pangolin.public-resources.llama.mode=inference
+      - pangolin.public-resources.llama.full-domain=ai.${DOMAIN}
+      - pangolin.public-resources.llama.ai-providers[0].provider=turing-llama
     networks:
       - llama
 
