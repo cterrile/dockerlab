@@ -1,0 +1,35 @@
+services:
+  llama:
+    # Pinned by digest: the exact build verified on turing (see README).
+    # Re-verify with --list-devices before bumping — the server-vulkan image
+    # has a history of GPU-detection regressions on AMD.
+    image: ghcr.io/ggml-org/llama.cpp:server-vulkan@sha256:1ba441f2843f86e99ec64a218c427bd2d391393a73b39b9ec2c2e69a0ae9be4e
+    container_name: llama
+    restart: unless-stopped
+    devices:
+      - /dev/dri:/dev/dri
+    environment:
+      # RADV performance fix — meaningful throughput gain on RDNA4.
+      GGML_VK_ALLOW_GRAPHICS_QUEUE: "1"
+    volumes:
+      # Model GGUFs live OUTSIDE the deploy path on purpose: the deploy
+      # pipeline syncs this stack with `rsync --delete`, which would remove
+      # anything inside it that isn't in git (i.e. the downloaded weights).
+      - /home/deploy/models:/models:ro
+    ports:
+      - "8080:8080"
+    command: >
+      -m /models/Inkling-2-Mini-IQ4_NL.gguf
+      -ngl 999
+      -fa on
+      --ctx-size 131072
+      --parallel 2
+      --jinja
+      --host 0.0.0.0
+      --port 8080
+    networks:
+      - llama
+
+networks:
+  llama:
+    driver: bridge
