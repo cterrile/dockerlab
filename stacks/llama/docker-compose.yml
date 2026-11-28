@@ -33,7 +33,7 @@ services:
       # Requires the org-level Custom provider "turing-llama" to exist (site target 192.168.5.212:8080).
       - pangolin.public-resources.llama.name=llama
       - pangolin.public-resources.llama.mode=inference
-      - pangolin.public-resources.llama.full-domain=llama.${DOMAIN}
+      - pangolin.public-resources.llama.full-domain=ai.${DOMAIN}
       - pangolin.public-resources.llama.ai-providers[0].provider=turing-llama
     networks:
       - llama

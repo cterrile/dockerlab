@@ -3,7 +3,7 @@
 Local LLM inference on `turing` (single AMD Radeon AI PRO R9700, 32 GB, gfx1201/RDNA4), serving [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) via llama.cpp `llama-server` with the Vulkan backend. OpenAI-compatible API for 1–2 concurrent users on agentic workloads.
 
 - **Endpoint (LAN lane):** `http://192.168.5.212:8080` — web UI at `/`, API at `/v1/chat/completions`, health at `/health`. Model id: `inkling-2-mini`.
-- **Endpoint (gateway lane):** `https://llama.${DOMAIN}/v1` via the Pangolin AI Gateway — personal API keys, budgets, session logs. See [Security](#security).
+- **Endpoint (gateway lane):** `https://ai.${DOMAIN}/v1` via the Pangolin AI Gateway — personal API keys, budgets, session logs. See [Security](#security).
 - **No auth on the LAN lane** — deliberately. Trusted services (Home Assistant, Dagu, local dev) connect directly; internet-reachable access goes through the AI Gateway instead.
 
 ## Image pinning
@@ -67,7 +67,7 @@ Host prerequisites: Resize BAR enabled in BIOS; `amdgpu` kernel driver present (
 
 `llama-server` has no authentication, so the published port 8080 is for the **LAN lane only**: trusted services (Home Assistant, Dagu, local agents) connect directly to `http://192.168.5.212:8080/v1`. This lane is intentionally independent of the internet — it keeps working if the WAN drops, which is why resilience-critical automation never goes through the gateway.
 
-Internet-reachable access is the **gateway lane**: a public Pangolin **AI Gateway** resource at `llama.${DOMAIN}` (declared via the blueprint labels on the `llama` service, backed by the org-level Custom provider `turing-llama` with site target `192.168.5.212:8080`). Auth there is Pangolin's virtual API keys — per-user, revocable — with budgets, session logs, and usage analytics. The gateway runs on the VPS, so this lane requires the WAN; that's the deliberate two-lane split (governance vs resilience), tracked in [HL-40](https://linear.app/consume-technologies/issue/HL-40/expose-the-llama-stack-through-the-pangolin-ai-gateway).
+Internet-reachable access is the **gateway lane**: a public Pangolin **AI Gateway** resource at `ai.${DOMAIN}` (declared via the blueprint labels on the `llama` service, backed by the org-level Custom provider `turing-llama` with site target `192.168.5.212:8080`). Auth there is Pangolin's virtual API keys — per-user, revocable — with budgets, session logs, and usage analytics. The gateway runs on the VPS, so this lane requires the WAN; that's the deliberate two-lane split (governance vs resilience), tracked in [HL-40](https://linear.app/consume-technologies/issue/HL-40/expose-the-llama-stack-through-the-pangolin-ai-gateway).
 
 If the gateway lane is ever removed, the labels block in `docker-compose.yml` can simply be deleted — the LAN lane works standalone.
 
