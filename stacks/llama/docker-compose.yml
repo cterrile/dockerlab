@@ -38,7 +38,13 @@ services:
       # The manually-created resource defaulted sso=true, which 403s API-key clients
       # (Badger demands a browser session before the key is ever checked).
       - pangolin.public-resources.llama.sso=false
+      # Explicit model selection: access-mode "inherit" left the resource's
+      # effective model list empty (org catalog has no custom models), so every
+      # request 403'd with "No AI providers configured for this resource".
+      # Select mode + explicit models is the documented pattern for this.
       - pangolin.public-resources.llama.ai-providers[0].provider=turing-llama
+      - pangolin.public-resources.llama.ai-providers[0].access-mode=select
+      - pangolin.public-resources.llama.ai-providers[0].models[0]=inkling-2-mini
     networks:
       - llama
 
