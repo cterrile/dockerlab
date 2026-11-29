@@ -34,6 +34,10 @@ services:
       - pangolin.public-resources.llama.name=llama
       - pangolin.public-resources.llama.mode=inference
       - pangolin.public-resources.llama.full-domain=ai.${DOMAIN}
+      # AI Gateway resources authenticate via virtual API keys, not browser SSO.
+      # The manually-created resource defaulted sso=true, which 403s API-key clients
+      # (Badger demands a browser session before the key is ever checked).
+      - pangolin.public-resources.llama.sso=false
       - pangolin.public-resources.llama.ai-providers[0].provider=turing-llama
     networks:
       - llama
