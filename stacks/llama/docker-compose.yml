@@ -23,7 +23,7 @@ services:
       -ngl 999
       -fa on
       --ctx-size 262144
-      --parallel 2
+      --parallel 1
       --alias inkling-2-mini
       --jinja
       --host 0.0.0.0

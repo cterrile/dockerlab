@@ -1,6 +1,6 @@
 # llama
 
-Local LLM inference on `turing` (single AMD Radeon AI PRO R9700, 32 GB, gfx1201/RDNA4), serving [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) via llama.cpp `llama-server` with the Vulkan backend. OpenAI-compatible API for 1–2 concurrent users on agentic workloads.
+Local LLM inference on `turing` (single AMD Radeon AI PRO R9700, 32 GB, gfx1201/RDNA4), serving [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) via llama.cpp `llama-server` with the Vulkan backend. OpenAI-compatible API for a single agent session ([HL-70](https://linear.app/consume-technologies/issue/HL-70/interim-fix-tune-llamacpp-parallelism-hermes-context-length-for)).
 
 - **Endpoint (LAN lane):** `http://192.168.5.212:8080` — web UI at `/`, API at `/v1/chat/completions`, health at `/health`. Model id: `inkling-2-mini`.
 - **Endpoint (gateway lane):** `https://ai.${DOMAIN}/v1` via the Pangolin AI Gateway — personal API keys, budgets, session logs. See [Security](#security).
@@ -50,7 +50,7 @@ Vision input (optional): download `mmproj-Inkling-2-Mini-Q8_0.gguf` from the sam
 
 | Setting | Why |
 |---|---|
-| `--ctx-size 131072 --parallel 2` | 64K-token context per slot for 2 concurrent agent sessions. If startup OOMs (weights ~17.6 GB + KV on a 32 GB card), drop to `--ctx-size 65536` first. |
+| `--ctx-size 262144 --parallel 1` | One slot gets the full 262K context. `--ctx-size` is the total KV budget, so dropping `--parallel` from 2 does not grow VRAM; it stops splitting that budget in half. Hermes (sous-chef) pins `model.context_length` at 131072, the GGUF `n_ctx`, so a long reasoning trace still fits inside the slot. If startup OOMs, drop `--ctx-size` to `131072`. |
 | `--jinja` | Uses the model's embedded chat template so tool calls serialize correctly — required for agentic clients. |
 | `-ngl 999` | Offload all layers to the GPU. |
 | `-fa on` | Flash attention. |
