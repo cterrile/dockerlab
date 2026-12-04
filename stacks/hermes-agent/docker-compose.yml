@@ -20,6 +20,12 @@ services:
       - pangolin
     environment:
       - HERMES_DASHBOARD=1
+      # Public URL of the dashboard behind Pangolin. Not needed for auth redirects
+      # today (Pangolin SSO + injected Authorization header bypass Hermes's login
+      # flow), but registers hermes.${DOMAIN} as an exact HTTP Host / WebSocket
+      # Origin with the dashboard's DNS-rebinding guard, and becomes required if
+      # the auth gate is ever switched to Nous OAuth or self-hosted OIDC.
+      - HERMES_DASHBOARD_PUBLIC_URL=https://hermes.${DOMAIN}
       - HERMES_DASHBOARD_BASIC_AUTH_USERNAME=${HERMES_DASHBOARD_BASIC_AUTH_USERNAME}
       - HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${HERMES_DASHBOARD_BASIC_AUTH_PASSWORD}
       - HERMES_DASHBOARD_BASIC_AUTH_SECRET=${HERMES_DASHBOARD_BASIC_AUTH_SECRET}
