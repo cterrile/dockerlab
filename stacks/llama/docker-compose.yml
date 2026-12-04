@@ -1,11 +1,48 @@
 services:
+  model-fetch:
+    # One-shot init container (HL-74): guarantees the GGUF weights exist in
+    # /models before llama-server starts. Idempotent — re-runs on every deploy
+    # but exits in ~1s when all files are present; `hf download` resumes
+    # partial downloads, and incomplete files are staged under .cache/ until
+    # complete, so "file exists" means "file is valid".
+    # During a first-ever (~36 GB) download the OLD llama container keeps
+    # serving: compose only recreates llama after this service succeeds.
+    build: .
+    image: llama-model-fetch:latest
+    container_name: llama-model-fetch
+    restart: "no"
+    environment:
+      MODEL_REPO: ggml-org/Qwen4-35B-A3B-GGUF
+      # Main GGUF plus the optional MTP speculative-decode sidecar (1.29 GB) —
+      # downloading it now makes enabling draft-mtp a one-flag change later.
+      # Add mmproj-Qwen4-35B-A3B.gguf here to enable vision input.
+      MODEL_FILES: >-
+        Qwen4-35B-A3B-Q4_K_M.gguf
+        mtp-Qwen4-35B-A3B-Q4_K_M.gguf
+      HF_HUB_ENABLE_HF_TRANSFER: "1"
+    volumes:
+      # Same host path as the llama service, read-write for downloads.
+      # Outside the deploy path on purpose (see the note on the llama service).
+      - /home/deploy/models:/models
+    networks:
+      - llama
+
   llama:
-    # Pinned by digest: the exact build verified on turing (see README).
-    # Re-verify with --list-devices before bumping — the server-vulkan image
-    # has a history of GPU-detection regressions on AMD.
-    image: ghcr.io/ggml-org/llama.cpp:server-vulkan@sha256:1ba441f2843f86e99ec64a218c427bd2d391393a73b39b9ec2c2e69a0ae9be4e
+    # Pinned by digest. Candidate build for Qwen4-35B-A3B support: b12973
+    # (2026-12-04, release-day build). Qwen4 support (Gated DeltaNet linear
+    # attention, Qwen Sparse Attention, lazy per-layer n-gram table, draft-mtp)
+    # postdates the previous 2026-11-27 digest, so this bump is mandatory for
+    # the model swap.
+    # NOT YET VERIFIED ON TURING — run the README verification procedure
+    # (--list-devices + a short generation with the actual GGUF) before
+    # deploying; the server-vulkan image has a history of GPU-detection
+    # regressions on AMD.
+    image: ghcr.io/ggml-org/llama.cpp:server-vulkan@sha256:985b6e9a41dcf9cfd26f5f685ce44e7f53d6cdf94de975f7f800d64c898a8a31
     container_name: llama
     restart: unless-stopped
+    depends_on:
+      model-fetch:
+        condition: service_completed_successfully
     devices:
       - /dev/dri:/dev/dri
     environment:
@@ -19,12 +56,12 @@ services:
     ports:
       - "8080:8080"
     command: >
-      -m /models/Inkling-2-Mini-IQ4_NL.gguf
+      -m /models/Qwen4-35B-A3B-Q4_K_M.gguf
       -ngl 999
       -fa on
       --ctx-size 262144
       --parallel 1
-      --alias inkling-2-mini
+      --alias qwen4-35b-a3b
       --jinja
       --host 0.0.0.0
       --port 8080
@@ -44,7 +81,7 @@ services:
       # Select mode + explicit models is the documented pattern for this.
       - pangolin.public-resources.llama.ai-providers[0].provider=turing-llama
       - pangolin.public-resources.llama.ai-providers[0].access-mode=select
-      - pangolin.public-resources.llama.ai-providers[0].models[0]=inkling-2-mini
+      - pangolin.public-resources.llama.ai-providers[0].models[0]=qwen4-35b-a3b
     networks:
       - llama
 
