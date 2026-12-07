@@ -27,6 +27,33 @@ services:
       - EDGE_ID=${PORTAINER_EDGE_ID}
       - EDGE_KEY=${PORTAINER_EDGE_KEY}
 
+  periphery:
+    image: ghcr.io/moghtech/komodo-periphery:2
+    container_name: komodo-periphery
+    init: true
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      # Prevent Komodo from stopping the agent's own containers with StopAllContainers
+      - komodo.skip
+    environment:
+      - PERIPHERY_CORE_ADDRESS=${PERIPHERY_CORE_ADDRESS}
+      - PERIPHERY_CONNECT_AS=${PERIPHERY_CONNECT_AS}
+      - PERIPHERY_ONBOARDING_KEY=${PERIPHERY_ONBOARDING_KEY}
+      - PERIPHERY_CORE_PUBLIC_KEYS=file:/config/keys/core.pub
+    volumes:
+      - periphery_keys:/config/keys
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /proc:/proc
+      # Bind-mount at the same path inside and outside the container;
+      # root directory stays off the git checkout (default /etc/komodo).
+      - ${PERIPHERY_ROOT_DIRECTORY:-/etc/komodo}:${PERIPHERY_ROOT_DIRECTORY:-/etc/komodo}
+    # Publishes no port; dials out to Core over the public hostname.
+
 networks:
   pangolin:
     external: true
+
+volumes:
+  periphery_keys:
