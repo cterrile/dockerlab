@@ -1,12 +1,43 @@
 # llama
 
-Local LLM inference on `turing` (single AMD Radeon AI PRO R9700, 32 GB, gfx1201/RDNA4), serving [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) via llama.cpp `llama-server` with the Vulkan backend. OpenAI-compatible API for a single agent session ([HL-70](https://linear.app/consume-technologies/issue/HL-70/interim-fix-tune-llamacpp-parallelism-hermes-context-length-for)); the swap from Inkling-2-Mini plus automatic model download landed in [HL-74](https://linear.app/consume-technologies/issue/HL-74/swap-llama-stack-to-qwen4-35b-a3b-with-automatic-model-download).
+Local LLM inference on `turing` (single AMD Radeon AI PRO R9700, 32 GB, gfx1201/RDNA4), serving [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) via llama.cpp `llama-server` with the Vulkan backend, fronted by a [LiteLLM](https://docs.litellm.ai/docs/proxy/quick_start) gateway that keys, authenticates, and tracks every request ([HL-74](https://linear.app/consume-technologies/issue/HL-74/swap-llama-stack-to-qwen4-35b-a3b-with-automatic-model-download)). The single-session serving setup came from [HL-70](https://linear.app/consume-technologies/issue/HL-70/interim-fix-tune-llamacpp-parallelism-hermes-context-length-for).
 
-- **Endpoint (LAN lane):** `http://192.168.5.212:8080` — web UI at `/`, API at `/v1/chat/completions`, health at `/health`. Model id: `qwen4-35b-a3b`.
-- **Endpoint (gateway lane):** `https://ai.${DOMAIN}/v1` via the Pangolin AI Gateway — personal API keys, budgets, session logs. See [Security](#security).
-- **No auth on the LAN lane** — deliberately. Trusted services (Home Assistant, Dagu, local dev) connect directly; internet-reachable access goes through the AI Gateway instead.
+- **Endpoint (LAN lane):** `http://192.168.5.212:4000/v1` — OpenAI-compatible API; admin UI at `/ui` (login with the master key from Infisical). Model id: `qwen4-35b-a3b`. Auth: LiteLLM virtual keys, one per agent/client.
+- **Endpoint (gateway lane):** `https://ai.${DOMAIN}/v1` — same LiteLLM instance through a plain Pangolin resource. Same virtual keys as the LAN lane; budgets and session logs are LiteLLM's.
+- **No direct llama-server access** — port 8080 is no longer published; llama-server is reachable only inside the compose network. Every request, internal or external, flows through LiteLLM so usage is tracked in one place.
 
-## Image pinning
+## Architecture (HL-74)
+
+```
+agents (hermes, HA, dagu, local dev)  ──┐
+                                        ├──  litellm :4000  ──  llama-server :8080 (compose network only)
+internet clients via ai.${DOMAIN}   ──┘        │
+                                             litellm-db (postgres: keys, budgets, spend logs)
+```
+
+Why LiteLLM instead of the previous split (direct untracked LAN lane + Pangolin AI Gateway):
+
+- **Usage tracking across the board** — per-agent virtual keys mean token/request accounting per client in one UI. The Pangolin AI Gateway never saw LAN traffic, which is the majority of what we want tracked.
+- **One key system** — internal and external clients share LiteLLM's revocable virtual keys with per-key budgets and model allow-lists; no more two key/budget systems to reconcile.
+- **Better resilience for the tracked lane** — LiteLLM runs on `turing`, so the LAN lane is fully WAN-independent (the old AI Gateway lane depended on the VPS).
+- **Trade-off:** LiteLLM is now the single front door — if it is down, all LLM traffic stops with it (healthchecks + `restart: unless-stopped` mitigate). And "spend" for a self-hosted model is $0 by design (explicit zero pricing in `litellm.yaml`); the value is the token/request accounting, which works regardless.
+
+Secrets (Infisical, rendered to `.env` by the deploy role): `LITELLM_MASTER_KEY` (root credential, `sk-`-prefixed), `LITELLM_SALT_KEY` (**never rotate** — regenerating it makes every stored key unreadable), `LITELLM_DB_PASSWORD`.
+
+### Managing keys
+
+Create per-agent keys in the admin UI (`http://192.168.5.212:4000/ui`) or via the API:
+
+```bash
+curl -X POST http://192.168.5.212:4000/key/generate \
+  -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"key_alias": "hermes", "models": ["qwen4-35b-a3b"]}'
+```
+
+Revoke, budget, and inspect usage from the UI. Keys are stored in Postgres (volume `llama-litellm-db`, external + backed up).
+
+## Image pinning (llama.cpp)
 
 The image is pinned by digest, not by the floating `server-vulkan` tag:
 
@@ -26,6 +57,8 @@ docker run --rm --device /dev/dri \
 ```
 
 Then run a short generation with the actual GGUF before updating the digest — Qwen4's hybrid attention and lazy n-gram table are brand-new code paths, so a real inference test matters more than usual here.
+
+LiteLLM is pinned to an LTS release tag (`v1.108.26-lts`) rather than a digest — it's a stateless proxy in front of the pinned llama.cpp build, and upgrades are routine.
 
 ## Model weights
 
@@ -73,7 +106,7 @@ The [model card](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF) reports ~22
 
 ### Optional: vision input
 
-Add `mmproj-Qwen4-35B-A3B.gguf` to `MODEL_FILES` in `docker-compose.yml`, then add `--mmproj /models/mmproj-Qwen4-35B-A3B.gguf` to the `command`.
+Add `mmproj-Qwen4-35B-A3B.gguf` to `MODEL_FILES` in `docker-compose.yml`, then add `--mmproj /models/mmproj-Qwen4-35B-A3B.gguf` to the `command`. Note: requests with image content must then be allowed through LiteLLM as well (they pass through unchanged as OpenAI `image_url` content parts).
 
 ## Serving config
 
@@ -83,8 +116,9 @@ Add `mmproj-Qwen4-35B-A3B.gguf` to `MODEL_FILES` in `docker-compose.yml`, then a
 | `--jinja` | Uses the model's embedded chat template so tool calls serialize correctly — required for agentic clients. |
 | `-ngl 999` | Offload all layers to the GPU. |
 | `-fa on` | Flash attention. |
-| `--alias qwen4-35b-a3b` | Clean model id for clients and the AI Gateway provider allow-list (instead of the GGUF path). Note: this is llama-server's flag — `--served-model-name` is vLLM's and is rejected with `invalid argument`. |
+| `--alias qwen4-35b-a3b` | Model id — must match `model_name` in `litellm.yaml`, since that is the id clients request and LiteLLM routes on. Note: this is llama-server's flag — `--served-model-name` is vLLM's and is rejected with `invalid argument`. |
 | `GGML_VK_ALLOW_GRAPHICS_QUEUE=1` | RADV throughput fix; significant on RDNA4. |
+| no published ports | llama-server is reachable only inside the compose network; LiteLLM is the sole front door (see [Architecture](#architecture-hl-74)). |
 
 ## Backend choice: Vulkan over ROCm
 
@@ -94,11 +128,14 @@ Host prerequisites: Resize BAR enabled in BIOS; `amdgpu` kernel driver present (
 
 ## Security
 
-`llama-server` has no authentication, so the published port 8080 is for the **LAN lane only**: trusted services (Home Assistant, Dagu, local agents) connect directly to `http://192.168.5.212:8080/v1`. This lane is intentionally independent of the internet — it keeps working if the WAN drops, which is why resilience-critical automation never goes through the gateway.
+`llama-server` has no authentication and is deliberately **not published** — it is reachable only from within the compose network, and only LiteLLM talks to it. All client-facing access is LiteLLM:
 
-Internet-reachable access is the **gateway lane**: a public Pangolin **AI Gateway** resource at `ai.${DOMAIN}` (declared via the blueprint labels on the `llama` service, backed by the org-level Custom provider `turing-llama` with site target `192.168.5.212:8080`). Auth there is Pangolin's virtual API keys — per-user, revocable — with budgets, session logs, and usage analytics. The gateway runs on the VPS, so this lane requires the WAN; that's the deliberate two-lane split (governance vs resilience), tracked in [HL-40](https://linear.app/consume-technologies/issue/HL-40/expose-the-llama-stack-through-the-pangolin-ai-gateway).
+- **LAN lane** (`http://192.168.5.212:4000/v1`): trusted services (Home Assistant, Hermes, Dagu, local dev) connect directly with per-agent LiteLLM virtual keys. This lane is WAN-independent — LiteLLM runs on `turing`, so it keeps working if the WAN drops.
+- **Gateway lane** (`https://ai.${DOMAIN}/v1`): a plain Pangolin HTTP resource (blueprint labels on the `litellm` service, routing to `litellm:4000` over the shared `pangolin` network — same pattern as hermes/monica). `sso` stays **off**: browser-SSO 403s API-key clients before their key is ever checked (the HL-40 lesson). Auth is LiteLLM's virtual keys — per-client, revocable, budgeted.
 
-If the gateway lane is ever removed, the labels block in `docker-compose.yml` can simply be deleted — the LAN lane works standalone.
+This **replaces** the [HL-40](https://linear.app/consume-technologies/issue/HL-40/expose-the-llama-stack-through-the-pangolin-ai-gateway) Pangolin AI Gateway resource: budgets and session logs moved from Pangolin into LiteLLM. Two manual cleanup items in the Pangolin console (not doable from this repo): delete the now-unused org-level Custom provider `turing-llama`, and if the `ai.${DOMAIN}` resource doesn't re-apply cleanly from AI-gateway mode to a plain resource, delete it and let the blueprint recreate it.
+
+The LiteLLM admin UI is reachable on both lanes (LAN at `/ui`, and via the gateway resource). It is protected by the master-key login — the master key lives only in Infisical and should never be handed out to agents; agents get virtual keys.
 
 ## Ops
 
@@ -108,21 +145,37 @@ If the gateway lane is ever removed, the labels block in `docker-compose.yml` ca
 - **Tool calling verified** through `/v1/chat/completions` (proper `tool_calls` objects with `--jinja`).
 
 > [!NOTE]
-> These numbers are for the **previous model** (dense Inkling-2-Mini). Qwen4-35B-A3B is a MoE with only 3B active parameters, so decode should be substantially faster — re-benchmark after the swap is verified and deployed, and record fresh numbers here.
+> These numbers are for the **previous model** (dense Inkling-2-Mini). Qwen4-35B-A3B is a MoE with only 3B active parameters, so decode should be substantially faster — re-benchmark after the swap is verified and deployed, and record fresh numbers here. LiteLLM adds a small per-request overhead; `drop_params` is on so heterogeneous agent clients don't 400.
 
 ### Qwen4-35B-A3B behavior
 
 - Reasoning model: responses carry `reasoning_content` before the final answer — give agent clients a generous `max_tokens`. Reasoning depth is controllable per-request via `reasoning_effort`: `off`, `low`, `high` (default), or `xhigh`.
 - Recommended sampling: thinking mode `temp=1.0`, `top_p=0.95`, `top_k=20`; non-thinking mode `temp=0.7`, `top_p=0.80`, `top_k=20`, `presence_penalty=1.5`.
-- Clients that still send `model: "inkling-2-mini"` keep working on the LAN lane (llama-server ignores the requested model id); the id only matters for the AI Gateway allow-list, which now expects `qwen4-35b-a3b`.
 
 ```bash
 # on turing, in the deploy path
 docker compose ps
-curl -s http://localhost:8080/health
+curl -s http://localhost:4000/health/liveliness   # LiteLLM liveness
+curl -s http://localhost:4000/health               # full check: LiteLLM + upstream llama-server
+
+# a real end-to-end test through the front door (replace $KEY with a virtual key):
+curl -s http://localhost:4000/v1/chat/completions \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"model": "qwen4-35b-a3b", "messages": [{"role": "user", "content": "ping"}], "max_tokens": 64}'
+
+# per-key usage / spend:
+curl -s http://localhost:4000/key/info?key=$KEY -H "Authorization: Bearer $LITELLM_MASTER_KEY"
 
 # GPU actually in use during generation:
 amd-smi watch -n 1   # or: watch -n 1 rocm-smi
 ```
 
-Pipeline deploys require `turing` in the Ansible inventory with a `deploy` user ([HL-39](https://linear.app/consume-technologies/issue/HL-39/set-up-deploy-user-for-ssh-pipeline-access-on-the-r9700-gpu-host)); until then, deploy manually over SSH. Model-file changes only need `docker compose up -d` (no image pull).
+Pipeline deploys require `turing` in the Ansible inventory with a `deploy` user ([HL-39](https://linear.app/consume-technologies/issue/HL-39/set-up-deploy-user-for-ssh-pipeline-access-on-the-r9700-gpu-host)); until then, deploy manually over SSH. Model-file changes only need `docker compose up -d` (no image pull). New Infisical secrets (`LITELLM_MASTER_KEY`, `LITELLM_SALT_KEY`, `LITELLM_DB_PASSWORD`) must exist in prod before the next deploy — the role asserts on missing ones.
+
+### Client migration checklist (post-deploy)
+
+- [ ] Create virtual keys in the LiteLLM UI for each agent (hermes, HA, dagu, personal dev) and hand them out.
+- [ ] Point Hermes/sous-chef at `http://192.168.5.212:4000/v1` with its key; also update its model pin (`qwen4-35b-a3b`) and `context_length` in `~/.hermes`.
+- [ ] Point Home Assistant's conversation agent at the same base URL/key.
+- [ ] Delete the `turing-llama` provider in the Pangolin console; recreate the `ai.${DOMAIN}` resource if the blueprint didn't convert it.
+- [ ] Revoke and delete any old Pangolin AI Gateway keys.

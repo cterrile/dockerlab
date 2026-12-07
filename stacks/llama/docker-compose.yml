@@ -6,7 +6,7 @@ services:
     # partial downloads, and incomplete files are staged under .cache/ until
     # complete, so "file exists" means "file is valid".
     # During a first-ever (~36 GB) download the OLD llama container keeps
-    # serving: compose only recreates llama after this service succeeds.
+    # serving: compose only recreates it after this service succeeds.
     build: .
     image: llama-model-fetch:latest
     container_name: llama-model-fetch
@@ -53,8 +53,9 @@ services:
       # pipeline syncs this stack with `rsync --delete`, which would remove
       # anything inside it that isn't in git (i.e. the downloaded weights).
       - /home/deploy/models:/models:ro
-    ports:
-      - "8080:8080"
+    # No published ports (HL-74): llama-server is reachable ONLY from inside
+    # the compose network — every client, internal or external, goes through
+    # litellm so usage is tracked and authed at one front door.
     command: >
       -m /models/Qwen4-35B-A3B-Q4_K_M.gguf
       -ngl 999
@@ -65,26 +66,99 @@ services:
       --jinja
       --host 0.0.0.0
       --port 8080
-    labels:
-      # Pangolin blueprint (public AI Gateway resource) — see https://docs.pangolin.net/manage/blueprints
-      # Requires the org-level Custom provider "turing-llama" to exist (site target 192.168.5.212:8080).
-      - pangolin.public-resources.llama.name=llama
-      - pangolin.public-resources.llama.mode=inference
-      - pangolin.public-resources.llama.full-domain=ai.${DOMAIN}
-      # AI Gateway resources authenticate via virtual API keys, not browser SSO.
-      # The manually-created resource defaulted sso=true, which 403s API-key clients
-      # (Badger demands a browser session before the key is ever checked).
-      - pangolin.public-resources.llama.sso=false
-      # Explicit model selection: access-mode "inherit" left the resource's
-      # effective model list empty (org catalog has no custom models), so every
-      # request 403'd with "No AI providers configured for this resource".
-      # Select mode + explicit models is the documented pattern for this.
-      - pangolin.public-resources.llama.ai-providers[0].provider=turing-llama
-      - pangolin.public-resources.llama.ai-providers[0].access-mode=select
-      - pangolin.public-resources.llama.ai-providers[0].models[0]=qwen4-35b-a3b
     networks:
       - llama
+
+  litellm:
+    # Single front door for ALL LLM traffic (HL-74): OpenAI-compatible API at
+    # :4000/v1, per-agent virtual keys, token/request accounting, budgets,
+    # and the admin UI at :4000/ui (login with the master key from Infisical).
+    # Replaces both the untracked direct-8080 lane and the Pangolin AI
+    # Gateway resource from HL-40 — one key system for internal + external.
+    image: litellm/litellm:v1.108.26-lts
+    container_name: litellm
+    restart: unless-stopped
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    depends_on:
+      llama:
+        condition: service_started
+      litellm-db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD}@litellm-db:5432/litellm
+      # Root credential for the gateway: authorizes key/UI management.
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      # Salt used to encrypt credentials stored in the Postgres DB. CANNOT be
+      # rotated later without making every stored key unreadable — generate
+      # once, store in Infisical, never change.
+      LITELLM_SALT_KEY: ${LITELLM_SALT_KEY}
+    volumes:
+      - ./litellm.yaml:/app/config.yaml:ro
+    ports:
+      # LAN lane: trusted services hit this directly (WAN-independent).
+      - "4000:4000"
+    labels:
+      # Pangolin blueprint (public resource) — see https://docs.pangolin.net/manage/blueprints
+      # This replaces the former AI Gateway resource from HL-40: external
+      # clients now authenticate with LiteLLM virtual keys (created/revoked in
+      # the LiteLLM UI) instead of Pangolin gateway keys. The org-level Custom
+      # provider "turing-llama" is now unused — delete it in the Pangolin
+      # console. If the resource does not re-apply cleanly from AI-gateway
+      # mode, delete it in the console and let the blueprint recreate it.
+      # sso must stay OFF: browser-SSO 403s API-key clients before the key is
+      # ever checked (the HL-40 lesson).
+      - pangolin.public-resources.llama.name=llama
+      - pangolin.public-resources.llama.full-domain=ai.${DOMAIN}
+      - pangolin.public-resources.llama.protocol=http
+      - pangolin.public-resources.llama.targets[0].hostname=litellm
+      - pangolin.public-resources.llama.targets[0].port=4000
+      - pangolin.public-resources.llama.targets[0].path=/
+      - pangolin.public-resources.llama.targets[0].method=http
+      - pangolin.public-resources.llama.auth.sso-enabled=false
+    networks:
+      - llama
+      - pangolin
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+
+  litellm-db:
+    # Postgres for LiteLLM: virtual keys, budgets, spend/request logs.
+    image: postgres:18-alpine
+    container_name: litellm-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: litellm
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: ${LITELLM_DB_PASSWORD}
+    volumes:
+      - llama-litellm-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - llama
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+volumes:
+  # Pre-created by the deploy role from infra.yml (docker_volumes) — external
+  # so redeploys never risk the keys/spend-log data.
+  llama-litellm-db:
+    external: true
 
 networks:
   llama:
     driver: bridge
+  # Shared with the gateway (pangolin/traefik on the VPS side via Newt) so the
+  # ai.${DOMAIN} resource can route to litellm by container name — same
+  # pattern as hermes/monica.
+  pangolin:
+    external: true

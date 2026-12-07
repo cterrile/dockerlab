@@ -1,0 +1,28 @@
+# LiteLLM proxy config (HL-74): exposes the local llama-server as a single
+# OpenAI-compatible, key-tracked endpoint for internal agents and external
+# clients. Virtual keys, budgets, and token/request accounting live in the
+# LiteLLM admin UI (backed by the stack's Postgres) — see the stack README.
+# Master key, salt key, and DB credentials are injected via env vars from
+# Infisical (docker-compose.yml), not stored here.
+
+model_list:
+  - model_name: qwen4-35b-a3b
+    litellm_params:
+      # llama-server speaks the OpenAI Chat Completions API on :8080 inside
+      # the compose network. Must match llama-server's --alias exactly.
+      model: openai/qwen4-35b-a3b
+      api_base: http://llama:8080/v1
+      api_key: none
+    model_info:
+      mode: chat
+      max_tokens: 262144
+      # Self-hosted model: the point is token/request accounting per agent,
+      # not $ spend. Explicit zero pricing keeps the spend UI clean.
+      input_cost_per_token: 0.0
+      output_cost_per_token: 0.0
+
+litellm_settings:
+  # Agent clients send a wide mix of OpenAI params and assume cloud models;
+  # drop unsupported ones instead of 400ing the request.
+  drop_params: true
+  num_retries: 2
