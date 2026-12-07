@@ -1,0 +1,61 @@
+services:
+  mongo:
+    image: mongo
+    container_name: komodo-mongo
+    init: true
+    restart: unless-stopped
+    labels:
+      # Prevent Komodo from stopping Mongo with StopAllContainers
+      - komodo.skip
+    command: --quiet --wiredTigerCacheSizeGB 0.25
+    networks:
+      - komodo-internal
+    volumes:
+      - mongo-data:/data/db
+      - mongo-config:/data/configdb
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${KOMODO_DATABASE_USERNAME}
+      MONGO_INITDB_ROOT_PASSWORD: ${KOMODO_DATABASE_PASSWORD}
+    # No published ports — internal network only.
+
+  core:
+    image: ghcr.io/moghtech/komodo-core:2
+    container_name: komodo-core
+    init: true
+    restart: unless-stopped
+    depends_on:
+      - mongo
+    networks:
+      - komodo-internal
+      - pangolin
+    environment:
+      KOMODO_DATABASE_ADDRESS: mongo:27017
+      # Public host used in the agent handshake — must match the Pangolin URL.
+      KOMODO_HOST: https://komodo.${DOMAIN}
+    volumes:
+      - keys:/config/keys
+      - backups:/backups
+    labels:
+      # Pangolin blueprint (public resource) — see https://docs.pangolin.net/manage/blueprints
+      # UI and the agent websocket (/ws/periphery) share port 9120.
+      # Pangolin terminates TLS and forwards X-Forwarded-Host as the public hostname.
+      - pangolin.public-resources.komodo.name=komodo
+      - pangolin.public-resources.komodo.full-domain=komodo.${DOMAIN}
+      - pangolin.public-resources.komodo.protocol=http
+      - pangolin.public-resources.komodo.targets[0].hostname=core
+      - pangolin.public-resources.komodo.targets[0].port=9120
+      - pangolin.public-resources.komodo.targets[0].path=/
+      - pangolin.public-resources.komodo.targets[0].method=http
+
+networks:
+  komodo-internal:
+    driver: bridge
+    internal: true
+  pangolin:
+    external: true
+
+volumes:
+  mongo-data:
+  mongo-config:
+  keys:
+  backups:
