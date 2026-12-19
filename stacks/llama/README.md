@@ -2,7 +2,7 @@
 
 Local LLM inference on `turing` (single AMD Radeon AI PRO R9700, 32 GB, gfx1201/RDNA4), serving [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) via llama.cpp `llama-server` with the Vulkan backend, fronted by a [LiteLLM](https://docs.litellm.ai/docs/proxy/quick_start) gateway that keys, authenticates, and tracks every request ([HL-74](https://linear.app/consume-technologies/issue/HL-74/swap-llama-stack-to-qwen4-35b-a3b-with-automatic-model-download)). The single-session serving setup came from [HL-70](https://linear.app/consume-technologies/issue/HL-70/interim-fix-tune-llamacpp-parallelism-hermes-context-length-for).
 
-- **Endpoint (LAN lane):** `http://192.168.5.212:4000/v1` — OpenAI-compatible API; admin UI at `/ui` (login with the master key from Infisical). Model id: `qwen4-35b-a3b`. Auth: LiteLLM virtual keys, one per agent/client.
+- **Endpoint (LAN lane):** `http://192.168.5.212:4000/v1` — OpenAI-compatible API; admin UI at `/ui` (login with the master key from Infisical). Model id: `local` — a stable alias that always routes to whatever model is currently served (today `qwen4-35b-a3b`), so clients and key allow-lists never need updating on a model swap. Auth: LiteLLM virtual keys, one per agent/client.
 - **Endpoint (gateway lane):** `https://ai.${DOMAIN}/v1` — same LiteLLM instance through a plain Pangolin resource. Same virtual keys as the LAN lane; budgets and session logs are LiteLLM's.
 - **No direct llama-server access** — port 8080 is no longer published; llama-server is reachable only inside the compose network. Every request, internal or external, flows through LiteLLM so usage is tracked in one place.
 
@@ -32,8 +32,10 @@ Create per-agent keys in the admin UI (`http://192.168.5.212:4000/ui`) or via th
 curl -X POST http://192.168.5.212:4000/key/generate \
   -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"key_alias": "hermes", "models": ["qwen4-35b-a3b"]}'
+  -d '{"key_alias": "hermes", "models": ["local"]}'
 ```
+
+Use the `local` alias in key allow-lists (not the specific model id) so keys keep working across model swaps.
 
 Revoke, budget, and inspect usage from the UI. Keys are stored in Postgres (volume `llama-litellm-db`, external + backed up).
 
@@ -116,7 +118,7 @@ Add `mmproj-Qwen4-35B-A3B.gguf` to `MODEL_FILES` in `docker-compose.yml`, then a
 | `--jinja` | Uses the model's embedded chat template so tool calls serialize correctly — required for agentic clients. |
 | `-ngl 999` | Offload all layers to the GPU. |
 | `-fa on` | Flash attention. |
-| `--alias qwen4-35b-a3b` | Model id — must match `model_name` in `litellm.yaml`, since that is the id clients request and LiteLLM routes on. Note: this is llama-server's flag — `--served-model-name` is vLLM's and is rejected with `invalid argument`. |
+| `--alias qwen4-35b-a3b` | Upstream model id — must match `model:` under the specific `model_name` entry in `litellm.yaml`, since that is what LiteLLM forwards to llama-server. Clients request the stable `local` alias (or the specific id when testing a new model); LiteLLM rewrites the name before forwarding. Note: this is llama-server's flag — `--served-model-name` is vLLM's and is rejected with `invalid argument`. |
 | `GGML_VK_ALLOW_GRAPHICS_QUEUE=1` | RADV throughput fix; significant on RDNA4. |
 | no published ports | llama-server is reachable only inside the compose network; LiteLLM is the sole front door (see [Architecture](#architecture-hl-74)). |
 
@@ -158,10 +160,11 @@ docker compose ps
 curl -s http://localhost:4000/health/liveliness   # LiteLLM liveness
 curl -s http://localhost:4000/health               # full check: LiteLLM + upstream llama-server
 
-# a real end-to-end test through the front door (replace $KEY with a virtual key):
+# a real end-to-end test through the front door (replace $KEY with a virtual
+# key) — "local" is what clients use; the specific id also works:
 curl -s http://localhost:4000/v1/chat/completions \
   -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-  -d '{"model": "qwen4-35b-a3b", "messages": [{"role": "user", "content": "ping"}], "max_tokens": 64}'
+  -d '{"model": "local", "messages": [{"role": "user", "content": "ping"}], "max_tokens": 64}'
 
 # per-key usage / spend:
 curl -s http://localhost:4000/key/info?key=$KEY -H "Authorization: Bearer $LITELLM_MASTER_KEY"
@@ -175,7 +178,7 @@ Pipeline deploys require `turing` in the Ansible inventory with a `deploy` user 
 ### Client migration checklist (post-deploy)
 
 - [ ] Create virtual keys in the LiteLLM UI for each agent (hermes, HA, dagu, personal dev) and hand them out.
-- [ ] Point Hermes/sous-chef at `http://192.168.5.212:4000/v1` with its key; also update its model pin (`qwen4-35b-a3b`) and `context_length` in `~/.hermes`.
+- [ ] Point Hermes/sous-chef at `http://192.168.5.212:4000/v1` with its key; pin its model to `local` (stable across future swaps) and update `context_length` in `~/.hermes` to the new model's limit.
 - [ ] Point Home Assistant's conversation agent at the same base URL/key.
 - [ ] Delete the `turing-llama` provider in the Pangolin console; recreate the `ai.${DOMAIN}` resource if the blueprint didn't convert it.
 - [ ] Revoke and delete any old Pangolin AI Gateway keys.

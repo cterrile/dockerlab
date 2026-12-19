@@ -6,6 +6,25 @@
 # Infisical (docker-compose.yml), not stored here.
 
 model_list:
+  # Stable alias: clients and virtual-key allow-lists pin "local" forever, so
+  # model swaps only touch the `model:` line below. LiteLLM rewrites the name
+  # before forwarding — llama-server only ever sees the real id, which must
+  # match its --alias.
+  - model_name: local
+    litellm_params:
+      model: openai/qwen4-35b-a3b
+      api_base: http://llama:8080/v1
+      api_key: none
+    model_info:
+      mode: chat
+      max_tokens: 262144
+      # Self-hosted model: the point is token/request accounting per agent,
+      # not $ spend. Explicit zero pricing keeps the spend UI clean.
+      input_cost_per_token: 0.0
+      output_cost_per_token: 0.0
+
+  # Specific id — kept so a new model can be loaded and tested end-to-end
+  # under its real name before the `local` mapping is flipped to it.
   - model_name: qwen4-35b-a3b
     litellm_params:
       # llama-server speaks the OpenAI Chat Completions API on :8080 inside
