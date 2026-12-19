@@ -6,6 +6,7 @@ secrets:
   - LITELLM_MASTER_KEY
   - LITELLM_SALT_KEY
   - LITELLM_DB_PASSWORD
+  - HF_TOKEN
 docker_volumes:
   llama-litellm-db:
     backup: true
