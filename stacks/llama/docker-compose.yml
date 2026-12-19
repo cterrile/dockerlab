@@ -134,7 +134,11 @@ services:
       POSTGRES_USER: litellm
       POSTGRES_PASSWORD: ${LITELLM_DB_PASSWORD}
     volumes:
-      - llama-litellm-db:/var/lib/postgresql/data
+      # postgres:18+ layout (docker-library/postgres#1259): mount the PARENT
+      # dir — data lands in <volume>/18/docker. Mounting the old
+      # /var/lib/postgresql/data path is rejected outright by the 18 entrypoint
+      # (even for an empty volume), because it would silently go unused.
+      - llama-litellm-db:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
       interval: 10s
