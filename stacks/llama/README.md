@@ -22,7 +22,7 @@ Why LiteLLM instead of the previous split (direct untracked LAN lane + Pangolin 
 - **Better resilience for the tracked lane** — LiteLLM runs on `turing`, so the LAN lane is fully WAN-independent (the old AI Gateway lane depended on the VPS).
 - **Trade-off:** LiteLLM is now the single front door — if it is down, all LLM traffic stops with it (healthchecks + `restart: unless-stopped` mitigate). And "spend" for a self-hosted model is $0 by design (explicit zero pricing in `litellm.yaml`); the value is the token/request accounting, which works regardless.
 
-Secrets (Infisical, rendered to `.env` by the deploy role): `LITELLM_MASTER_KEY` (root credential, `sk-`-prefixed), `LITELLM_SALT_KEY` (**never rotate** — regenerating it makes every stored key unreadable), `LITELLM_DB_PASSWORD`.
+Secrets (Infisical, rendered to `.env` by the deploy role): `LITELLM_MASTER_KEY` (root credential, `sk-`-prefixed), `LITELLM_SALT_KEY` (**never rotate** — regenerating it makes every stored key unreadable), `LITELLM_DB_PASSWORD`, `HF_TOKEN` (read token for `hf download` — authenticated pulls avoid anonymous rate limits on the ~34 GB shard downloads).
 
 ### Managing keys
 
@@ -71,7 +71,7 @@ Weights are **not** in git. They live at `/home/deploy/models` on `turing` — o
 The `model-fetch` init container makes the deployment self-sufficient: on every `docker compose up -d` it checks `/home/deploy/models` and downloads anything missing via `hf download` (resumable; incomplete files are staged under a `.cache/` subdir and only moved into place once complete, so *file exists ⇒ file is valid*). The `llama` service is gated on `model-fetch` completing successfully (`depends_on` → `service_completed_successfully`), so the server never starts against a missing GGUF. Two useful properties:
 
 - **Idempotent:** when all files are present the fetch exits in ~1 s and redeploys proceed normally.
-- **Zero-downtime first download:** during the initial ~36 GB download, the previously-running `llama` container keeps serving — compose only recreates it after the fetch succeeds.
+- **Zero-downtime first download:** during the initial ~34 GB download, the previously-running `llama` container keeps serving — compose only recreates it after the fetch succeeds.
 
 Repo and file list are configured via `MODEL_REPO` / `MODEL_FILES` in `docker-compose.yml`. To add optional files (e.g. the vision `mmproj`), append them to `MODEL_FILES`.
 
@@ -79,11 +79,12 @@ Repo and file list are configured via `MODEL_REPO` / `MODEL_FILES` in `docker-co
 
 | File | Size | Notes |
 |---|---|---|
-| `Qwen4-35B-A3B-Q4_K_M.gguf` | 36.0 GB (21.9 GB resident) | **current pick** — the only quant that fits 32 GB with KV headroom |
-| `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` | 1.29 GB | optional 1-layer MTP speculative-decode head (downloaded by default) |
-| `mmproj-Qwen4-35B-A3B.gguf` | 903 MB | optional vision encoder — add to `MODEL_FILES` to fetch |
-| `Qwen4-35B-A3B-Q6_K.gguf` | 51.0 GB (29.2 GB resident) | no VRAM headroom on 32 GB; don't use |
-| `Qwen4-35B-A3B-Q8_0.gguf` | 59.4 GB (37.6 GB resident) | doesn't fit; don't use |
+| `Qwen4-35B-A3B-Q4_K_M-0000{1..3}-of-00003.gguf` | 32.9 GB total (21.9 GB resident) | **current pick** — the only quant that fits 32 GB with KV headroom. HF publishes it as 3 split shards; there is no single-file Q4_K_M |
+| `mtp-Qwen4-35B-A3B-Q4_0.gguf` | 1.09 GB | optional 1-layer MTP speculative-decode head (downloaded by default; no Q4_K_M build exists — Q4_0 is the closest quant) |
+| `mmproj-Qwen4-35B-A3B-Q8_0.gguf` | 0.61 GB | optional vision encoder — add to `MODEL_FILES` to fetch |
+| `Qwen4-35B-A3B-Q4_K-0000{1..3}-of-00003.gguf` | 32.9 GB total | non-imatrix Q4; Q4_K_M is the calibrated pick |
+| `Qwen4-35B-A3B-Q2_K-0000{1..3}-of-00003.gguf` | 27.9 GB total | smaller, but a quality step down from Q4_K_M |
+| `Qwen4-35B-A3B-Q8_0-0000{1..3}-of-00003.gguf` | 49.0 GB total (37.6 GB resident) | doesn't fit; don't use |
 
 Resident size is far below file size because under llama.cpp's default `--lazy-mode auto`, the 14.1 GB per-layer n-gram embedding table stays on disk and is read on demand rather than loaded into RAM/VRAM. Q4_K_M is imatrix-calibrated; measured KL divergence vs BF16 is 0.1252 (87.9% top-token agreement).
 
@@ -92,23 +93,26 @@ Manual download on `turing` (equivalent to what the init container does):
 ```bash
 mkdir -p /home/deploy/models
 hf download ggml-org/Qwen4-35B-A3B-GGUF \
-  Qwen4-35B-A3B-Q4_K_M.gguf \
+  Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf \
+  Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf \
+  Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf \
+  mtp-Qwen4-35B-A3B-Q4_0.gguf \
   --local-dir /home/deploy/models
 ```
 
 ### Optional: MTP speculative decoding
 
-The `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` sidecar is downloaded by default so enabling it later is a one-flag change. Once the new image digest is verified on `turing`, add to the `llama` service `command`:
+The `mtp-Qwen4-35B-A3B-Q4_0.gguf` sidecar is downloaded by default so enabling it later is a one-flag change. Once the new image digest is verified on `turing`, add to the `llama` service `command`:
 
 ```
---spec-type draft-mtp --spec-draft-n-max 3 -md /models/mtp-Qwen4-35B-A3B-Q4_K_M.gguf
+--spec-type draft-mtp --spec-draft-n-max 3 -md /models/mtp-Qwen4-35B-A3B-Q4_0.gguf
 ```
 
 The [model card](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF) reports ~22% faster generation with 3 draft tokens; confirm exact flag names with `llama-server --help` on the deployed build before enabling.
 
 ### Optional: vision input
 
-Add `mmproj-Qwen4-35B-A3B.gguf` to `MODEL_FILES` in `docker-compose.yml`, then add `--mmproj /models/mmproj-Qwen4-35B-A3B.gguf` to the `command`. Note: requests with image content must then be allowed through LiteLLM as well (they pass through unchanged as OpenAI `image_url` content parts).
+Add `mmproj-Qwen4-35B-A3B-Q8_0.gguf` to `MODEL_FILES` in `docker-compose.yml`, then add `--mmproj /models/mmproj-Qwen4-35B-A3B-Q8_0.gguf` to the `command`. Note: requests with image content must then be allowed through LiteLLM as well (they pass through unchanged as OpenAI `image_url` content parts).
 
 ## Serving config
 
@@ -173,7 +177,7 @@ curl -s http://localhost:4000/key/info?key=$KEY -H "Authorization: Bearer $LITEL
 amd-smi watch -n 1   # or: watch -n 1 rocm-smi
 ```
 
-Pipeline deploys require `turing` in the Ansible inventory with a `deploy` user ([HL-39](https://linear.app/consume-technologies/issue/HL-39/set-up-deploy-user-for-ssh-pipeline-access-on-the-r9700-gpu-host)); until then, deploy manually over SSH. Model-file changes only need `docker compose up -d` (no image pull). New Infisical secrets (`LITELLM_MASTER_KEY`, `LITELLM_SALT_KEY`, `LITELLM_DB_PASSWORD`) must exist in prod before the next deploy — the role asserts on missing ones.
+Pipeline deploys require `turing` in the Ansible inventory with a `deploy` user ([HL-39](https://linear.app/consume-technologies/issue/HL-39/set-up-deploy-user-for-ssh-pipeline-access-on-the-r9700-gpu-host)); until then, deploy manually over SSH. Model-file changes only need `docker compose up -d` (no image pull). New Infisical secrets (`LITELLM_MASTER_KEY`, `LITELLM_SALT_KEY`, `LITELLM_DB_PASSWORD`, `HF_TOKEN`) must exist in prod before the next deploy — the role asserts on missing ones.
 
 ### Client migration checklist (post-deploy)
 
