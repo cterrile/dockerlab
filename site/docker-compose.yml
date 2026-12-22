@@ -2,6 +2,9 @@ services:
   newt:
     image: fosrl/newt:1.20.0
     container_name: newt-edge-client
+    labels:
+      # Prevent Komodo (Periphery) from stopping the site's Pangolin tunnel with StopAllContainers
+      - komodo.skip
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
@@ -17,6 +20,9 @@ services:
     image: portainer/agent:latest
     container_name: portainer-edge-agent
     restart: unless-stopped
+    labels:
+      # Prevent Komodo (Periphery) from stopping the site's edge agent with StopAllContainers
+      - komodo.skip
     security_opt:
       - no-new-privileges:true
     volumes:
