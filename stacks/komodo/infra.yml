@@ -1,0 +1,15 @@
+host: icarus
+deploy_path: /home/deploy/dockerlab/stacks/komodo
+env_file: true
+secrets:
+  - DOMAIN
+  - KOMODO_DATABASE_USERNAME
+  - KOMODO_DATABASE_PASSWORD
+docker_volumes:
+  mongo-data:
+    backup: true
+  mongo-config:
+  keys:
+  backups:
+    backup: true
+depends_on_stacks: []
