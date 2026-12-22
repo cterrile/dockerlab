@@ -5,6 +5,8 @@ secrets:
   - DOMAIN
   - KOMODO_DATABASE_USERNAME
   - KOMODO_DATABASE_PASSWORD
+  - KOMODO_OIDC_CLIENT_ID
+  - KOMODO_OIDC_CLIENT_SECRET
 docker_volumes:
   mongo-data:
     backup: true
