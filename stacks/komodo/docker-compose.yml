@@ -51,6 +51,8 @@ services:
       - keys:/config/keys
       - backups:/backups
     labels:
+      # Prevent Komodo (a Periphery on this host) from stopping Core itself with StopAllContainers.
+      - komodo.skip
       # Pangolin blueprint (public resource) — see https://docs.pangolin.net/manage/blueprints
       # UI and the agent websocket (/ws/periphery) share port 9120.
       # Pangolin terminates TLS and forwards X-Forwarded-Host as the public hostname.
