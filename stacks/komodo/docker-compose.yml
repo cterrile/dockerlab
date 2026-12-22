@@ -32,6 +32,10 @@ services:
       KOMODO_DATABASE_ADDRESS: mongo:27017
       # Public host used in the agent handshake — must match the Pangolin URL.
       KOMODO_HOST: https://komodo.${DOMAIN}
+      # Mongo is initialized with a root user (see MONGO_INITDB_ROOT_* above), so
+      # core must authenticate or every command fails with error code 13 (Unauthorized).
+      KOMODO_DATABASE_USERNAME: ${KOMODO_DATABASE_USERNAME}
+      KOMODO_DATABASE_PASSWORD: ${KOMODO_DATABASE_PASSWORD}
     volumes:
       - keys:/config/keys
       - backups:/backups
