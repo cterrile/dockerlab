@@ -36,6 +36,17 @@ services:
       # core must authenticate or every command fails with error code 13 (Unauthorized).
       KOMODO_DATABASE_USERNAME: ${KOMODO_DATABASE_USERNAME}
       KOMODO_DATABASE_PASSWORD: ${KOMODO_DATABASE_PASSWORD}
+      # Pocket ID (OIDC) — https://komo.do/docs/setup/authentication
+      KOMODO_OIDC_ENABLED: "true"
+      KOMODO_OIDC_PROVIDER: https://pocket-id.${DOMAIN}
+      KOMODO_OIDC_CLIENT_ID: ${KOMODO_OIDC_CLIENT_ID}
+      KOMODO_OIDC_CLIENT_SECRET: ${KOMODO_OIDC_CLIENT_SECRET}
+      # Group mapping — only the Pocket ID `admin` group may log in, and it grants Komodo admin.
+      KOMODO_OIDC_GROUPS_CLAIM: groups
+      KOMODO_OIDC_ALLOWED_GROUPS: admin
+      KOMODO_OIDC_ADMIN_GROUPS: admin
+      # Let the first Pocket ID login create its Komodo account (gated to the admin group above).
+      KOMODO_ENABLE_NEW_USERS: "true"
     volumes:
       - keys:/config/keys
       - backups:/backups
